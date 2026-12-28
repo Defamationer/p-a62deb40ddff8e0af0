@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="robots" content="noindex,nofollow,noarchive,nosnippet,noimageindex">
+<meta name="referrer" content="no-referrer">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<title>加密文档</title>
+<link rel="icon" href="data:,">
+<style>
+*{box-sizing:border-box}
+body{color:#181a21;background:#fafafa;min-height:100vh;display:grid;place-items:center;margin:0;font:16px/1.5 -apple-system,"PingFang SC","Microsoft YaHei",system-ui,sans-serif}
+main{width:min(88vw,425px);margin:12vh auto 20vh}
+i{width:44px;height:44px;display:grid;place-items:center;border-radius:14px;background:#e9eeff;color:#3656ce}
+h1{font-size:30px;font-weight:650;line-height:1.25;margin:25px 0 12px;letter-spacing:.02em}
+p{font-size:14px;color:#606574;margin:0 0 26px}
+input,button{font:inherit;border-radius:10px;width:100%;height:50px;outline-offset:3px;outline-color:#4363d8}
+input{border:1px solid #c9ccd6;color:#14151a;padding:0 48px 0 15px;background:white}
+input:focus{border-color:#4363d8;outline:none;box-shadow:0 0 0 3px #4363d81c}
+button{cursor:pointer;border:0;background:#3656cc;color:white;font-weight:550}
+button:hover{background:#2a48b6}button:disabled{opacity:.65;cursor:wait}
+div{position:relative;margin-bottom:14px}
+#see{background:transparent;color:#5c6270;position:absolute;top:1px;right:3px;width:51px;height:48px;padding:0;font-size:13px}
+#status{min-height:24px;font-size:14px;line-height:1.6;margin:9px 0 0;color:#505565}
+#status[role=alert]{color:#af2b20}
+progress{width:100%;display:block;margin-top:16px;height:5px;accent-color:#3656cc}
+progress[hidden]{visibility:hidden}
+</style>
+</head>
+<body><main>
+<i><svg width="23" height="23" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><rect x="4.5" y="10" width="15" height="11" rx="2.5"/><path d="M7.8 10V7a4.2 4.2 0 1 1 8.4 0v3M12 14v3"/></svg></i>
+<h1>打开加密文档</h1>
+<p>请输入访问密码。建议使用电脑浏览器查看。</p>
+<form id="gate" autocomplete="off">
+<div><input id="pin" type="password" aria-label="访问密码" placeholder="访问密码" autofocus autocomplete="off" required autocapitalize="off" spellcheck="false" maxlength="128"><button type="button" id="see">显示</button></div>
+<button id="open" type="submit">打开文档</button>
+<progress id="progress" value="0" max="100" hidden></progress><p id="status" role="status" aria-live="polite"></p>
+</form><noscript>请启用 JavaScript 后打开。</noscript>
+</main>
+<script>
+(()=>{
+'use strict';
+const m={"salt":"67LPitLudjfKZSt7TKV/Rw==","iv":"0fQxwl1QL4kAAAAA","rounds":600000,"check":"kb7Nip3geu3cx7eYRP/rg0oF","sizes":[8388624,8388624,8388624,8388624,8388624,8388624,8388624,3868556],"length":88065803};
+const get=id=>document.getElementById(id);
+const gate=get('gate'), pin=get('pin'), btn=get('open'), see=get('see'), status=get('status'), bar=get('progress');
+const read=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0));
+const nonce=i=>{const b=read(m.iv);new DataView(b.buffer).setUint32(8,i);return b};
+const dec=(k,i,bytes)=>crypto.subtle.decrypt({name:'AES-GCM',iv:nonce(i)},k,bytes);
+function show(t,err=false){status.setAttribute('role',err?'alert':'status');status.textContent=t}
+see.onclick=()=>{const yes=pin.type==='password';pin.type=yes?'text':'password';see.textContent=yes?'隐藏':'显示';pin.focus()};
+async function verify(value){
+ const base=await crypto.subtle.importKey('raw',new TextEncoder().encode(value),'PBKDF2',false,['deriveKey']);
+ const k=await crypto.subtle.deriveKey({name:'PBKDF2',hash:'SHA-256',iterations:m.rounds,salt:read(m.salt)},base,{name:'AES-GCM',length:256},false,['decrypt']);
+ await dec(k,0,read(m.check));return k
+}
+async function unpack(k,progress){
+ const sizes=m.sizes, counts=sizes.map(()=>0), out=new Array(sizes.length);
+ let next=0, stop=false;
+ async function worker(){
+  while(next<sizes.length&&!stop){
+   const i=next++;
+   for(let attempt=0;attempt<3&&!stop;attempt++){
+    let clock,ctrl=new AbortController();
+    const reset=()=>{clearTimeout(clock);clock=setTimeout(()=>ctrl.abort(),60000)};
+    try{
+     reset();
+     let r=await fetch('./block'+(i+1)+'.bin',{credentials:'omit',cache:attempt?'reload':'default',referrerPolicy:'no-referrer',signal:ctrl.signal});
+     if(!r.ok)throw Error('http');
+     const b=new Uint8Array(sizes[i]),reader=r.body.getReader();counts[i]=0;
+     for(;;){
+      const part=await reader.read();if(part.done)break;
+      reset();b.set(part.value,counts[i]);counts[i]+=part.value.length;
+      if(!stop)progress(counts.reduce((a,b)=>a+b,0));
+     }
+     if(counts[i]!==b.length)throw Error('size');
+     out[i]=await dec(k,i+1,b);break
+    }catch(err){if(attempt===2){stop=true;throw err}await new Promise(done=>setTimeout(done,850*(attempt+1)))}
+    finally{clearTimeout(clock)}
+   }
+  }
+ }
+ await Promise.all([worker(),worker(),worker()]);
+ const stream=new Blob(out).stream().pipeThrough(new DecompressionStream('gzip'));
+ const bytes=await new Response(stream).arrayBuffer();
+ if(bytes.byteLength!==m.length)throw Error('length');
+ return new TextDecoder('utf-8',{fatal:true}).decode(bytes)
+}
+gate.onsubmit=async e=>{
+ e.preventDefault();if(btn.disabled)return;
+ if(!globalThis.crypto?.subtle||!globalThis.DecompressionStream){show('请使用最新版 Chrome、Edge 或 Safari 打开 HTTPS 链接。',true);return}
+ let value=pin.value.trim();if(!value){pin.focus();return}
+ btn.disabled=true;pin.disabled=true;see.disabled=true;
+ btn.textContent='正在验证…';bar.hidden=true;show('密码只在此浏览器中验证。');
+ let valid=false;
+ try{
+  const k=await verify(value);valid=true;value='';pin.value='';pin.type='password';see.textContent='显示';
+  btn.textContent='正在打开…';bar.hidden=false;
+  const total=m.sizes.reduce((a,b)=>a+b,0);
+  const update=n=>{bar.value=n*100/total;show(n===total?'正在解密并载入文档…':'正在加载 '+(n/1e6).toFixed(1)+' / '+(total/1e6).toFixed(1)+' MB')};
+  update(0);const html=await unpack(k,update);
+  document.open();document.write(html);document.close()
+ }catch(err){
+  show(valid?'加载中断，请检查网络并重试。':'密码不正确，请重新输入。',true);
+  bar.hidden=true;btn.disabled=false;pin.disabled=false;see.disabled=false;btn.textContent='打开文档';pin.focus();pin.select()
+ }
+};
+})();
+</script></body></html>
